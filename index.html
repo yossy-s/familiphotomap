@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>家族の思い出マップ＆アルバム</title>
+  <!-- Leaflet (地図) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- EXIF読み取り -->
+  <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
+  <style>
+    :root {
+      --primary: #e06d53;
+      --primary-dark: #c8563d;
+      --bg: #faf8f5;
+      --card: #ffffff;
+      --text: #333333;
+      --muted: #777777;
+      --border: #e5e0d8;
+      --tag-bg: #fff1ed;
+      --tag-text: #c8563d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    /* ヘッダー */
+    header {
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      z-index: 1000;
+    }
+    header h1 {
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+    .header-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 7px 12px;
+      transition: 0.15s;
+    }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-dark); }
+    .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--text); }
+    .btn-outline.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-sm { padding: 5px 9px; font-size: 12px; }
+
+    /* フィルターバー */
+    .filter-bar {
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      align-items: center;
+      z-index: 900;
+      flex-shrink: 0;
+    }
+    .filter-bar select, .filter-bar input {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 13px;
+      background: var(--bg);
+    }
+
+    /* メイン領域 */
+    main {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    #mapView {
+      width: 100%;
+      height: 100%;
+    }
+    #listView {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      padding: 14px;
+      display: none;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 14px;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding-bottom: 60px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.04);
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+    }
+    .card img {
+      width: 100%;
+      height: 210px;
+      object-fit: cover;
+      background: #eee;
+    }
+    .card-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .card-meta {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .tag {
+      background: var(--tag-bg);
+      color: var(--tag-text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+    }
+    .card-footer {
+      margin-top: 4px;
+      padding-top: 8px;
+      border-top: 1px solid #f0ece6;
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* モーダル共通 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.55);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      z-index: 2000;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 600px;
+      max-height: 92dvh;
+      overflow-y: auto;
+      padding: 18px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-header h2 { font-size: 17px; }
+    .form-group { margin-bottom: 12px; }
+    .form-group label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: #555;
+    }
+    .form-group input[type="text"],
+    .form-group input[type="password"],
+    .form-group input[type="date"],
+    .form-group textarea,
+    .form-group select {
+      width: 100%;
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .member-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .member-chip {
+      border: 1px solid var(--border);
+      background: #fff;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .member-chip.selected {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* 場所指定ミニマップ */
+    #pickerMap {
+      width: 100%;
+      height: 220px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin-top: 6px;
+    }
+    .place-search-row {
+      display: flex;
+      gap: 6px;
+    }
+    .photo-preview-list {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 6px 0;
+    }
+    .photo-preview-item {
+      position: relative;
+      width: 82px;
+      flex-shrink: 0;
+      text-align: center;
+      font-size: 10px;
+    }
+    .photo-preview-item img {
+      width: 82px;
+      height: 82px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .badge-exif {
+      position: absolute;
+      top: 4px;
+      left: 4px;
+      background: rgba(0,0,0,0.7);
+      color: #fff;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9px;
+    }
+
+    /* 詳細モーダル */
+    .detail-img {
+      width: 100%;
+      max-height: 55vh;
+      object-fit: contain;
+      background: #111;
+      border-radius: 8px;
+      margin-bottom: 10px;
+    }
+    .like-row {
+      display: flex;
+      gap: 8px;
+      margin: 10px 0;
+    }
+    .like-btn {
+      background: #f5f2ed;
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 14px;
+    }
+    .comment-box {
+      background: #faf8f5;
+      border-radius: 8px;
+      padding: 10px;
+      margin-top: 10px;
+    }
+    .comment-item {
+      padding: 6px 0;
+      border-bottom: 1px solid #ece7df;
+      font-size: 13px;
+    }
+    .comment-item:last-child { border-bottom: none; }
+    .comment-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+
+    /* ロック画面 */
+    #lockScreen {
+      position: fixed;
+      inset: 0;
+      background: var(--bg);
+      z-index: 3000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .lock-card {
+      background: #fff;
+      padding: 24px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      width: 100%;
+      max-width: 400px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.06);
+    }
+    .loading-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(255,255,255,0.75);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 4000;
+      font-weight: 700;
+      color: var(--primary);
+    }
+    .loading-overlay.open { display: flex; }
+  </style>
+</head>
+<body>
+
+  <!-- 読み込み中 -->
+  <div id="loadingOverlay" class="loading-overlay">通信中...</div>
+
+  <!-- 合言葉＆初期設定ロック画面 -->
+  <div id="lockScreen">
+    <div class="lock-card">
+      <h2 style="color:var(--primary); margin-bottom:8px;">🗺️ 家族の思い出マップ</h2>
+      <p style="font-size:13px; color:var(--muted); margin-bottom:16px;">
+        家族専用の合言葉を入力して入室してください。
+      </p>
+      <div class="form-group" id="gasUrlGroup">
+        <label>GAS ウェブアプリURL（初回のみ）</label>
+        <input type="text" id="inputGasUrl" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+      <div class="form-group">
+        <label>家族の合言葉</label>
+        <input type="password" id="inputPasscode" placeholder="合言葉を入力" />
+      </div>
+      <div class="form-group">
+        <label>あなたの表示名（投稿・コメント用）</label>
+        <input type="text" id="inputMyName" placeholder="例：パパ、ママ、ばあば" />
+      </div>
+      <button class="btn-primary" style="width:100%; padding:11px; font-size:15px;" onclick="unlockApp()">
+        アルバムを開く
+      </button>
+      <p id="lockError" style="color:#d32f2f; font-size:12px; margin-top:8px;"></p>
+    </div>
+  </div>
+
+  <!-- ヘッダー -->
+  <header>
+    <h1>🗺️ 思い出マップ</h1>
+    <div class="header-actions">
+      <button id="btnViewMap" class="btn-outline active btn-sm" onclick="switchView('map')">地図</button>
+      <button id="btnViewList" class="btn-outline btn-sm" onclick="switchView('list')">一覧</button>
+      <button class="btn-primary btn-sm" onclick="openUploadModal()">＋ 写真追加</button>
+      <button class="btn-outline btn-sm" onclick="openMembersModal()">👨‍👩‍👧‍👦 家族設定</button>
+    </div>
+  </header>
+
+  <!-- 絞り込みバー -->
+  <div class="filter-bar">
+    <select id="filterMember" onchange="renderAll()">
+      <option value="">👤 全員表示</option>
+    </select>
+    <select id="filterYear" onchange="renderAll()">
+      <option value="">📅 すべての年</option>
+    </select>
+    <input type="text" id="filterKeyword" placeholder="🔍 場所・メモ検索" oninput="renderAll()" style="min-width:130px;" />
+  </div>
+
+  <!-- メインコンテンツ -->
+  <main>
+    <div id="mapView"></div>
+    <div id="listView">
+      <div id="memoryGrid" class="grid"></div>
+    </div>
+  </main>
+
+  <!-- 写真アップロードモーダル -->
+  <div id="uploadModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>📸 思い出を追加（複数枚一括OK）</h2>
+        <button class="btn-outline btn-sm" onclick="closeModal('uploadModal')">閉じる</button>
+      </div>
+
+      <div class="form-group">
+        <label>1. 写真を選択（みてね画像・スマホ写真どちらもOK）</label>
+        <input type="file" id="photoFiles" accept="image/*" multiple onchange="handleFileSelect(event)" />
+        <div id="photoPreviewList" class="photo-preview-list"></div>
+      </div>
+
+      <div class="form-group">
+        <label>2. タイトル・イベント名</label>
+        <input type="text" id="upTitle" placeholder="例：福井県立恐竜博物館、運動会" />
+      </div>
+
+      <div class="form-group">
+        <label>3. 撮影日（EXIFがない画像はこの日付が一括適用されます）</label>
+        <input type="date" id="upDate" />
+      </div>
+
+      <div class="form-group">
+        <label>4. 場所を指定（地図をタップ、または施設名で検索）</label>
+        <div class="place-search-row">
+          <input type="text" id="placeSearchInput" placeholder="例：大阪城、ユニバーサルスタジオジャパン" />
+          <button type="button" class="btn-outline" onclick="searchPlace()">検索</button>
+        </div>
+        <div id="pickerMap"></div>
+        <p id="selectedCoordText" style="font-size:12px; color:var(--muted); margin-top:4px;">
+          ※ 地図をタップしてピンを立ててください
+        </p>
+      </div>
+
+      <div class="form-group">
+        <label>5. 写っている家族・親族（撮影時の年齢が自動計算されます）</label>
+        <div id="upMemberChips" class="member-chips"></div>
+      </div>
+
+      <div class="form-group">
+        <label>6. エピソード・メモ</label>
+        <textarea id="upDesc" rows="2" placeholder="楽しかったことや子供の反応など"></textarea>
+      </div>
+
+      <button class="btn-primary" style="width:100%; padding:11px; font-size:15px;" onclick="submitUpload()">
+        Googleドライブに保存する
+      </button>
+    </div>
+  </div>
+
+  <!-- 思い出詳細＆コメントモーダル -->
+  <div id="detailModal" class="modal-backdrop">
+    <div class="modal" id="detailContent"></div>
+  </div>
+
+  <!-- 家族メンバー（生年月日）管理モーダル -->
+  <div id="membersModal" class="modal-backdrop">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>👨‍👩‍👧‍👦 家族・親族の生年月日登録</h2>
+        <button class="btn-outline btn-sm" onclick="closeModal('membersModal')">閉じる</button>
+      </div>
+      <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">
+        生年月日を登録しておくと、写真の撮影日から「当時の年齢（◯歳◯ヶ月）」を自動計算して表示します。
+      </p>
+      <div id="membersListEditor" style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;"></div>
+      <button class="btn-outline btn-sm" onclick="addMemberRow()" style="margin-bottom:12px;">＋ メンバーを追加</button>
+      <button class="btn-primary" style="width:100%; padding:10px;" onclick="saveMembers()">設定を保存</button>
+      <hr style="margin:16px 0; border:none; border-top:1px solid var(--border);" />
+      <button class="btn-outline btn-sm" style="color:#d32f2f;" onclick="logoutApp()">合言葉・接続設定をリセット</button>
+    </div>
+  </div>
+
+  <script>
+    // ★ここにデプロイしたGASのURLを直接埋め込んでおくと、家族はURL入力不要になります
+    const DEFAULT_GAS_URL = "";
+
+    let state = {
+      gasUrl: localStorage.getItem("fmm_gas_url") || DEFAULT_GAS_URL,
+      passcode: localStorage.getItem("fmm_passcode") || "",
+      myName: localStorage.getItem("fmm_my_name") || "家族",
+      members: [],
+      memories: [],
+      selectedFilesData: [],
+      pickedLat: null,
+      pickedLng: null,
+      selectedMemberIds: new Set()
+    };
+
+    let mainMap = null;
+    let markersLayer = null;
+    let pickerMap = null;
+    let pickerMarker = null;
+
+    window.addEventListener("DOMContentLoaded", () => {
+      if (state.gasUrl) {
+        document.getElementById("inputGasUrl").value = state.gasUrl;
+        if (DEFAULT_GAS_URL) {
+          document.getElementById("gasUrlGroup").style.display = "none";
+        }
+      }
+      document.getElementById("inputMyName").value = state.myName;
+      if (state.gasUrl && state.passcode) {
+        document.getElementById("inputPasscode").value = state.passcode;
+        unlockApp(true);
+      }
+    });
+
+    function showLoading(flag) {
+      document.getElementById("loadingOverlay").classList.toggle("open", flag);
+    }
+
+    async function apiCall(payload) {
+      showLoading(true);
+      try {
+        const res = await fetch(state.gasUrl, {
+          method: "POST",
+          body: JSON.stringify({ ...payload, passcode: state.passcode })
+        });
+        const json = await res.json();
+        return json;
+      } finally {
+        showLoading(false);
+      }
+    }
+
+    async function unlockApp(isAuto = false) {
+      const urlVal = document.getElementById("inputGasUrl").value.trim() || DEFAULT_GAS_URL;
+      const passVal = document.getElementById("inputPasscode").value.trim();
+      const nameVal = document.getElementById("inputMyName").value.trim() || "家族";
+
+      if (!urlVal || !passVal) {
+        document.getElementById("lockError").textContent = "URLと合言葉を入力してください。";
+        return;
+      }
+
+      state.gasUrl = urlVal;
+      state.passcode = passVal;
+      state.myName = nameVal;
+
+      try {
+        const res = await apiCall({ action: "getData" });
+        if (res.status !== "ok") {
+          document.getElementById("lockError").textContent = res.message || "認証に失敗しました。";
+          return;
+        }
+        localStorage.setItem("fmm_gas_url", state.gasUrl);
+        localStorage.setItem("fmm_passcode", state.passcode);
+        localStorage.setItem("fmm_my_name", state.myName);
+
+        state.members = res.data.members || [];
+        state.memories = res.data.memories || [];
+
+        document.getElementById("lockScreen").style.display = "none";
+        initMainMap();
+        populateFilters();
+        renderAll();
+      } catch (e) {
+        document.getElementById("lockError").textContent = "通信エラーが発生しました。URLを確認してください。";
+      }
+    }
+
+    function logoutApp() {
+      localStorage.removeItem("fmm_passcode");
+      location.reload();
+    }
+
+    function initMainMap() {
+      if (mainMap) return;
+      mainMap = L.map("mapView").setView([35.6812, 136.7671], 6);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(mainMap);
+      markersLayer = L.layerGroup().addTo(mainMap);
+    }
+
+    function switchView(mode) {
+      document.getElementById("btnViewMap").classList.toggle("active", mode === "map");
+      document.getElementById("btnViewList").classList.toggle("active", mode === "list");
+      document.getElementById("mapView").style.display = mode === "map" ? "block" : "none";
+      document.getElementById("listView").style.display = mode === "list" ? "block" : "none";
+      if (mode === "map" && mainMap) {
+        setTimeout(() => mainMap.invalidateSize(), 100);
+      }
+    }
+
+    // 撮影日と生年月日から「当時◯歳◯ヶ月」を算出
+    function calcAgeLabel(birthdayStr, photoDateStr) {
+      if (!birthdayStr || !photoDateStr) return "";
+      const b = new Date(birthdayStr);
+      const p = new Date(photoDateStr);
+      if (isNaN(b) || isNaN(p) || p < b) return "";
+
+      let years = p.getFullYear() - b.getFullYear();
+      let months = p.getMonth() - b.getMonth();
+      if (p.getDate() < b.getDate()) months--;
+      if (months < 0) {
+        years--;
+        months += 12;
+      }
+      if (years === 0) return `当時${months}ヶ月`;
+      return `当時${years}歳${months}ヶ月`;
+    }
+
+    function getDriveImgUrl(fileId) {
+      if (!fileId) return "";
+      return `https://drive.google.com/thumbnail?id=${fileId}&sz=w1200`;
+    }
+
+    function populateFilters() {
+      const mSel = document.getElementById("filterMember");
+      mSel.innerHTML = `<option value="">👤 全員表示</option>` +
+        state.members.map(m => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join("");
+
+      const years = [...new Set(state.memories.map(m => (m.date || "").slice(0, 4)).filter(Boolean))].sort().reverse();
+      const ySel = document.getElementById("filterYear");
+      ySel.innerHTML = `<option value="">📅 すべての年</option>` +
+        years.map(y => `<option value="${y}">${y}年</option>`).join("");
+    }
+
+    function getFilteredMemories() {
+      const mId = document.getElementById("filterMember").value;
+      const year = document.getElementById("filterYear").value;
+      const kw = document.getElementById("filterKeyword").value.trim().toLowerCase();
+
+      return state.memories.filter(mem => {
+        if (mId && !(mem.taggedMemberIds || []).includes(mId)) return false;
+        if (year && !(mem.date || "").startsWith(year)) return false;
+        if (kw) {
+          const hay = `${mem.title} ${mem.placeName} ${mem.description} ${mem.author}`.toLowerCase();
+          if (!hay.includes(kw)) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderAll() {
+      const list = getFilteredMemories();
+      renderMapMarkers(list);
+      renderCards(list);
+    }
+
+    function renderMapMarkers(list) {
+      if (!markersLayer) return;
+      markersLayer.clearLayers();
+      const bounds = [];
+
+      list.forEach(mem => {
+        if (!mem.lat || !mem.lng) return;
+        const marker = L.marker([mem.lat, mem.lng]);
+        const tagsHtml = renderMemberTagsHtml(mem);
+        const imgHtml = mem.imageFileId
+          ? `<img src="${getDriveImgUrl(mem.imageFileId)}" style="width:180px;height:120px;object-fit:cover;border-radius:6px;margin:4px 0;display:block;" />`
+          : "";
+
+        marker.bindPopup(`
+          <div style="min-width:185px;">
+            <div style="font-size:11px;color:#777;">${escapeHtml(mem.date)}</div>
+            <div style="font-weight:700;font-size:14px;">${escapeHtml(mem.title)}</div>
+            ${imgHtml}
+            <div style="margin:4px 0;">${tagsHtml}</div>
+            <button onclick="openDetailModal('${mem.id}')" style="background:#e06d53;color:#fff;border:none;border-radius:6px;padding:5px 10px;font-size:12px;width:100%;margin-top:4px;cursor:pointer;">
+              詳細・コメントを見る (${(mem.comments || []).length})
+            </button>
+          </div>
+        `);
+        marker.addTo(markersLayer);
+        bounds.push([mem.lat, mem.lng]);
+      });
+
+      if (bounds.length > 0) {
+        mainMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 13 });
+      }
+    }
+
+    function renderCards(list) {
+      const grid = document.getElementById("memoryGrid");
+      if (list.length === 0) {
+        grid.innerHTML = `<p style="color:var(--muted); grid-column:1/-1; text-align:center; padding:40px 0;">該当する思い出がまだありません。「＋ 写真追加」から登録してみましょう！</p>`;
+        return;
+      }
+      grid.innerHTML = list.map(mem => {
+        const likesCount = Object.values(mem.likes || {}).reduce((a, b) => a + b, 0);
+        return `
+          <div class="card" onclick="openDetailModal('${mem.id}')">
+            ${mem.imageFileId ? `<img src="${getDriveImgUrl(mem.imageFileId)}" loading="lazy" />` : ""}
+            <div class="card-body">
+              <div class="card-meta">
+                <span>📅 ${escapeHtml(mem.date)}</span>
+                <span>by ${escapeHtml(mem.author)}</span>
+              </div>
+              <div class="card-title">${escapeHtml(mem.title)}</div>
+              ${mem.placeName ? `<div style="font-size:12px;color:var(--muted);">📍 ${escapeHtml(mem.placeName)}</div>` : ""}
+              <div class="tags">${renderMemberTagsHtml(mem)}</div>
+              <div class="card-footer">
+                <span>❤️ ${likesCount}</span>
+                <span>💬 コメント ${(mem.comments || []).length}件</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderMemberTagsHtml(mem) {
+      return (mem.taggedMemberIds || []).map(id => {
+        const m = state.members.find(x => x.id === id);
+        if (!m) return "";
+        const age = calcAgeLabel(m.birthday, mem.date);
+        return `<span class="tag">#${escapeHtml(m.name)}${age ? ` (${age})` : ""}</span>`;
+      }).join(" ");
+    }
+
+    // --- アップロード処理 ---
+    function openUploadModal() {
+      state.selectedFilesData = [];
+      state.selectedMemberIds = new Set();
+      document.getElementById("photoFiles").value = "";
+      document.getElementById("photoPreviewList").innerHTML = "";
+      document.getElementById("upTitle").value = "";
+      document.getElementById("upDesc").value = "";
+      document.getElementById("upDate").value = new Date().toISOString().slice(0, 10);
+
+      // メンバーチップ生成
+      const chips = document.getElementById("upMemberChips");
+      chips.innerHTML = state.members.map(m => `
+        <div class="member-chip" data-id="${m.id}" onclick="toggleSelectMember(this, '${m.id}')">
+          ${escapeHtml(m.name)}
+        </div>
+      `).join("");
+
+      document.getElementById("uploadModal").classList.add("open");
+
+      setTimeout(() => {
+        if (!pickerMap) {
+          pickerMap = L.map("pickerMap").setView([34.7024, 135.4959], 10);
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            attribution: "&copy; OpenStreetMap"
+          }).addTo(pickerMap);
+          pickerMap.on("click", (e) => {
+            setPickedLocation(e.latlng.lat, e.latlng.lng, "地図で指定した場所");
+          });
+        }
+        pickerMap.invalidateSize();
+      }, 150);
+    }
+
+    function setPickedLocation(lat, lng, label) {
+      state.pickedLat = lat;
+      state.pickedLng = lng;
+      if (pickerMarker) pickerMap.removeLayer(pickerMarker);
+      pickerMarker = L.marker([lat, lng]).addTo(pickerMap);
+      pickerMap.setView([lat, lng], 14);
+      document.getElementById("selectedCoordText").textContent =
+        `📍 設定済み: ${label} (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+    }
+
+    async function searchPlace() {
+      const q = document.getElementById("placeSearchInput").value.trim();
+      if (!q) return;
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(q)}&limit=1`);
+        const data = await res.json();
+        if (data && data.length > 0) {
+          setPickedLocation(parseFloat(data[0].lat), parseFloat(data[0].lon), q);
+          if (!document.getElementById("upTitle").value) {
+            document.getElementById("upTitle").value = q;
+          }
+        } else {
+          alert("場所が見つかりませんでした。地図を直接タップして指定してください。");
+        }
+      } catch (e) {
+        alert("場所検索に失敗しました。地図をタップして指定してください。");
+      }
+    }
+
+    function toggleSelectMember(el, id) {
+      if (state.selectedMemberIds.has(id)) {
+        state.selectedMemberIds.delete(id);
+        el.classList.remove("selected");
+      } else {
+        state.selectedMemberIds.add(id);
+        el.classList.add("selected");
+      }
+    }
+
+    // 画像選択時にEXIF（GPS・撮影日）抽出し、Canvasで軽量リサイズ
+    async function handleFileSelect(event) {
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
+
+      showLoading(true);
+      state.selectedFilesData = [];
+      const previewEl = document.getElementById("photoPreviewList");
+      previewEl.innerHTML = "";
+
+      for (const file of files) {
+        let exifDate = null;
+        let exifLat = null;
+        let exifLng = null;
+
+        try {
+          const exif = await exifr.parse(file, ["DateTimeOriginal", "latitude", "longitude"]);
+          if (exif) {
+            if (exif.DateTimeOriginal instanceof Date) {
+              exifDate = exif.DateTimeOriginal.toISOString().slice(0, 10);
+            }
+            if (typeof exif.latitude === "number" && typeof exif.longitude === "number") {
+              exifLat = exif.latitude;
+              exifLng = exif.longitude;
+            }
+          }
+        } catch (err) {}
+
+        const resizedBase64 = await resizeImageToBase64(file, 1600, 0.82);
+        state.selectedFilesData.push({
+          base64: resizedBase64,
+          exifDate,
+          exifLat,
+          exifLng
+        });
+
+        // 最初の写真にEXIFがあれば入力欄へ自動反映
+        if (state.selectedFilesData.length === 1) {
+          if (exifDate) document.getElementById("upDate").value = exifDate;
+          if (exifLat && exifLng) {
+            setPickedLocation(exifLat, exifLng, "写真のGPSから自動取得");
+          }
+        }
+
+        const badge = exifLat ? "GPS有" : "GPS無";
+        previewEl.innerHTML += `
+          <div class="photo-preview-item">
+            <span class="badge-exif">${badge}</span>
+            <img src="${resizedBase64}" />
+            <div>${exifDate || "手動日付"}</div>
+          </div>
+        `;
+      }
+      showLoading(false);
+    }
+
+    function resizeImageToBase64(file, maxEdge, quality) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            let w = img.width;
+            let h = img.height;
+            if (w > maxEdge || h > maxEdge) {
+              if (w > h) {
+                h = Math.round((h * maxEdge) / w);
+                w = maxEdge;
+              } else {
+                w = Math.round((w * maxEdge) / h);
+                h = maxEdge;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", quality));
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function submitUpload() {
+      const title = document.getElementById("upTitle").value.trim() || "思い出の写真";
+      const fallbackDate = document.getElementById("upDate").value;
+      const placeName = document.getElementById("placeSearchInput").value.trim();
+      const desc = document.getElementById("upDesc").value.trim();
+      const tagged = Array.from(state.selectedMemberIds);
+
+      if (state.selectedFilesData.length === 0) {
+        alert("写真を1枚以上選択してください。");
+        return;
+      }
+      if (!state.pickedLat || !state.pickedLng) {
+        alert("地図をタップするか場所検索をしてピン位置を指定してください。");
+        return;
+      }
+
+      const items = state.selectedFilesData.map(f => ({
+        date: f.exifDate || fallbackDate,
+        title,
+        lat: f.exifLat || state.pickedLat,
+        lng: f.exifLng || state.pickedLng,
+        placeName,
+        imageBase64: f.base64,
+        author: state.myName,
+        taggedMemberIds: tagged,
+        description: desc
+      }));
+
+      const res = await apiCall({ action: "addMemories", items });
+      if (res.status === "ok") {
+        state.memories = res.data.memories;
+        closeModal("uploadModal");
+        populateFilters();
+        renderAll();
+      } else {
+        alert("保存エラー: " + res.message);
+      }
+    }
+
+    // --- 詳細・スタンプ・コメント ---
+    function openDetailModal(memId) {
+      const mem = state.memories.find(m => m.id === memId);
+      if (!mem) return;
+
+      const likes = mem.likes || { "❤️": 0, "😂": 0, "👏": 0 };
+      const commentsHtml = (mem.comments || []).map(c => `
+        <div class="comment-item">
+          <div class="comment-meta"><strong>${escapeHtml(c.author)}</strong> ・ ${escapeHtml(c.createdAt)}</div>
+          <div>${escapeHtml(c.text)}</div>
+        </div>
+      `).join("") || `<p style="font-size:12px;color:var(--muted);">まだコメントはありません</p>`;
+
+      document.getElementById("detailContent").innerHTML = `
+        <div class="modal-header">
+          <h2>${escapeHtml(mem.title)}</h2>
+          <button class="btn-outline btn-sm" onclick="closeModal('detailModal')">閉じる</button>
+        </div>
+        ${mem.imageFileId ? `<img class="detail-img" src="${getDriveImgUrl(mem.imageFileId)}" />` : ""}
+        <div style="font-size:13px; color:var(--muted); margin-bottom:6px;">
+          📅 ${escapeHtml(mem.date)} ／ 投稿者: ${escapeHtml(mem.author)}
+          ${mem.placeName ? ` ／ 📍 ${escapeHtml(mem.placeName)}` : ""}
+        </div>
+        <div class="tags" style="margin-bottom:8px;">${renderMemberTagsHtml(mem)}</div>
+        ${mem.description ? `<p style="font-size:14px; line-height:1.5; margin-bottom:10px;">${escapeHtml(mem.description)}</p>` : ""}
+
+        <div class="like-row">
+          <button class="like-btn" onclick="sendLike('${mem.id}', '❤️')">❤️ ${likes["❤️"] || 0}</button>
+          <button class="like-btn" onclick="sendLike('${mem.id}', '😂')">😂 ${likes["😂"] || 0}</button>
+          <button class="like-btn" onclick="sendLike('${mem.id}', '👏')">👏 ${likes["👏"] || 0}</button>
+        </div>
+
+        <div class="comment-box">
+          <div style="font-size:12px; font-weight:700; margin-bottom:6px;">💬 家族のコメント</div>
+          <div id="detailComments">${commentsHtml}</div>
+          <div style="display:flex; gap:6px; margin-top:8px;">
+            <input type="text" id="newCommentText" placeholder="コメントを入力..." style="flex:1; padding:8px; border:1px solid var(--border); border-radius:8px;" />
+            <button class="btn-primary" onclick="sendComment('${mem.id}')">送信</button>
+          </div>
+        </div>
+
+        <div style="margin-top:14px; text-align:right;">
+          <button class="btn-outline btn-sm" style="color:#d32f2f;" onclick="deleteMemory('${mem.id}')">この投稿を削除</button>
+        </div>
+      `;
+
+      document.getElementById("detailModal").classList.add("open");
+    }
+
+    async function sendLike(memId, emoji) {
+      const res = await apiCall({ action: "toggleLike", memoryId: memId, emoji });
+      if (res.status === "ok") {
+        state.memories = res.data.memories;
+        openDetailModal(memId);
+        renderAll();
+      }
+    }
+
+    async function sendComment(memId) {
+      const text = document.getElementById("newCommentText").value.trim();
+      if (!text) return;
+      const res = await apiCall({
+        action: "addComment",
+        memoryId: memId,
+        author: state.myName,
+        text
+      });
+      if (res.status === "ok") {
+        state.memories = res.data.memories;
+        openDetailModal(memId);
+        renderAll();
+      }
+    }
+
+    async function deleteMemory(memId) {
+      if (!confirm("この写真と記録を削除しますか？")) return;
+      const res = await apiCall({ action: "deleteMemory", memoryId: memId });
+      if (res.status === "ok") {
+        state.memories = res.data.memories;
+        closeModal("detailModal");
+        populateFilters();
+        renderAll();
+      }
+    }
+
+    // --- 家族メンバー生年月日管理 ---
+    function openMembersModal() {
+      const editor = document.getElementById("membersListEditor");
+      editor.innerHTML = "";
+      state.members.forEach(m => appendMemberRow(m.id, m.name, m.birthday));
+      document.getElementById("membersModal").classList.add("open");
+    }
+
+    function addMemberRow() {
+      appendMemberRow("m_" + Date.now(), "", "");
+    }
+
+    function appendMemberRow(id, name, birthday) {
+      const editor = document.getElementById("membersListEditor");
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.gap = "6px";
+      row.dataset.id = id;
+      row.innerHTML = `
+        <input type="text" class="mem-name" value="${escapeHtml(name)}" placeholder="名前（例：希羽）" style="flex:1; padding:7px; border:1px solid var(--border); border-radius:6px;" />
+        <input type="date" class="mem-bday" value="${escapeHtml(birthday)}" style="padding:7px; border:1px solid var(--border); border-radius:6px;" />
+        <button type="button" class="btn-outline btn-sm" onclick="this.parentElement.remove()">削除</button>
+      `;
+      editor.appendChild(row);
+    }
+
+    async function saveMembers() {
+      const rows = document.querySelectorAll("#membersListEditor > div");
+      const updated = [];
+      rows.forEach(r => {
+        const name = r.querySelector(".mem-name").value.trim();
+        const birthday = r.querySelector(".mem-bday").value;
+        if (name) {
+          updated.push({ id: r.dataset.id, name, birthday });
+        }
+      });
+      const res = await apiCall({ action: "saveMembers", members: updated });
+      if (res.status === "ok") {
+        state.members = res.data.members;
+        closeModal("membersModal");
+        populateFilters();
+        renderAll();
+      }
+    }
+
+    function closeModal(id) {
+      document.getElementById(id).classList.remove("open");
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+  </script>
+</body>
+</html>
